@@ -12,7 +12,6 @@ android {
         targetSdk = 36
         versionCode = 37
         versionName = "3.7"
-        ndk { abiFilters += "arm64-v8a" }
     }
 
     splits {
