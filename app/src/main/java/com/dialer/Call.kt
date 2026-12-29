@@ -77,6 +77,7 @@ class CallService : InCallService() {
         if (call.details.state == Call.STATE_RINGING) reset()
         call.registerCallback(callback)
         applyWanted()
+        if (call.details.state == Call.STATE_ACTIVE) sendQueued(call)
         notifyCall()
         if (call.details.state != Call.STATE_RINGING) startActivity(screen())
         listener?.invoke()
@@ -199,6 +200,39 @@ class CallActivity : Activity() {
     }
 
     private var tones: ToneGenerator? = null
+    private var activeDtmfCall: Call? = null
+    private var dtmfStopTask: Runnable? = null
+
+    private fun cancelDtmfStop(stopTone: Boolean) {
+        dtmfStopTask?.let(handler::removeCallbacks)
+        dtmfStopTask = null
+        if (stopTone) activeDtmfCall?.stopDtmfTone()
+        activeDtmfCall = null
+    }
+
+    private fun startDtmfDigit(digit: Char) {
+        cancelDtmfStop(stopTone = true)
+        val live = CallService.call
+        if (live != null && live.details.state == Call.STATE_ACTIVE) {
+            activeDtmfCall = live
+            live.playDtmfTone(digit)
+        } else {
+            CallService.queued = (CallService.queued + digit).takeLast(24)
+            localTone(digit)
+        }
+    }
+
+    private fun finishDtmfDigit(pressedAt: Long) {
+        val target = activeDtmfCall ?: return
+        val delay = (120L - (SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0L)
+        val stop = Runnable {
+            target.stopDtmfTone()
+            if (activeDtmfCall == target) activeDtmfCall = null
+            dtmfStopTask = null
+        }
+        dtmfStopTask = stop
+        handler.postDelayed(stop, delay)
+    }
 
     /** Best effort audio control while the app has no call object yet. */
     private fun earlyRoute(target: String) {
@@ -273,6 +307,7 @@ class CallActivity : Activity() {
     override fun onPause() {
         CallService.listener = null
         handler.removeCallbacks(tick)
+        cancelDtmfStop(stopTone = true)
         CallService.call?.stopDtmfTone()
         super.onPause()
     }
@@ -298,7 +333,7 @@ class CallActivity : Activity() {
         false
     }
 
-    private fun tile(s: String, icon: Int, selected: Boolean, click: () -> Unit) = LinearLayout(this).apply {
+    private fun tile(s: String, icon: Int, selected: Boolean, fontSize: Float = 15f, click: () -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setGravity(Gravity.CENTER)
         val fill = shape(if (selected) blue else Color.WHITE, 22)
@@ -306,7 +341,7 @@ class CallActivity : Activity() {
         val fg = if (selected) Color.WHITE else ink
         if (icon != 0) addView(ImageView(context).apply { setImageResource(icon); setColorFilter(fg) },
             LinearLayout.LayoutParams(dp(28), dp(28)).apply { bottomMargin = dp(8) })
-        addView(text(s, 15f, fg, true))
+        addView(text(s, fontSize, fg, true))
         if (selected) on.add(s)
         if (selected != (s in lastOn) && drawn.isNotEmpty()) android.animation.ValueAnimator
             .ofArgb(if (selected) Color.WHITE else blue, if (selected) blue else Color.WHITE).apply {
@@ -390,21 +425,19 @@ class CallActivity : Activity() {
 
         val canKeypad = state != RINGING && state != CHOOSE_SIM
         val screen = text(CallService.typed, 24f, ink, true).apply { textDirection = View.TEXT_DIRECTION_LTR; maxLines = 1 }
-        fun key(k: Char) = tile(k.toString(), 0, false) {}.apply {
+        fun key(k: Char) = tile(k.toString(), 0, false, fontSize = 28f) {}.apply {
             var downAt = 0L
             setOnTouchListener { view, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        val live = CallService.call
-                        if (live != null) { live.stopDtmfTone(); live.playDtmfTone(k) }
-                        else { CallService.queued += k; localTone(k) }
                         downAt = SystemClock.uptimeMillis()
+                        startDtmfDigit(k)
                         CallService.typed = (CallService.typed + k).takeLast(24)
                         screen.text = CallService.typed
                         view.alpha = 0.5f
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        handler.postDelayed({ CallService.call?.stopDtmfTone() }, (120 - (SystemClock.uptimeMillis() - downAt)).coerceAtLeast(0))
+                        finishDtmfDigit(downAt)
                         view.alpha = 1f
                     }
                 }
@@ -429,7 +462,7 @@ class CallActivity : Activity() {
                 if (keys && canKeypad) {
                     add(screen, top = 8)
                     for (line in listOf("123", "456", "789", "*0#")) {
-                        row(52, *line.map { key(it) }.toTypedArray())
+                        row(60, *line.map { key(it) }.toTypedArray())
                         (root.getChildAt(root.childCount - 1) as View).layoutDirection = View.LAYOUT_DIRECTION_LTR
                     }
                 }
