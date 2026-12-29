@@ -15,6 +15,15 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
+    }
+
     signingConfigs {
         create("release") {
             storeFile = file("release-signing.jks")
