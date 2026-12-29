@@ -1,0 +1,57 @@
+name: Build ARM64 Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Restore signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          test -n "$SIGNING_KEYSTORE_BASE64" || { echo "Missing SIGNING_KEYSTORE_BASE64 secret"; exit 1; }
+          mkdir -p app
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > app/release-signing.jks
+          test -s app/release-signing.jks
+
+      - name: Build release APK (ARM64 only)
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: Name release APK
+        id: apk
+        run: |
+          APK_NAME="Dialer-${GITHUB_REF_NAME}-arm64.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          echo "name=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Dialer ${{ github.ref_name }}"
+          files: ${{ steps.apk.outputs.name }}
+          generate_release_notes: true
