@@ -40,6 +40,10 @@ jobs:
           test -s app/release-signing.jks
 
       - name: Build release APK (ARM64 only)
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
       - name: Name release APK
