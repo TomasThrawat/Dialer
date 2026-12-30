@@ -200,39 +200,8 @@ class CallActivity : Activity() {
     }
 
     private var tones: ToneGenerator? = null
-    private var activeDtmfCall: Call? = null
-    private var dtmfStopTask: Runnable? = null
-
-    private fun cancelDtmfStop(stopTone: Boolean) {
-        dtmfStopTask?.let(handler::removeCallbacks)
-        dtmfStopTask = null
-        if (stopTone) activeDtmfCall?.stopDtmfTone()
-        activeDtmfCall = null
-    }
-
-    private fun startDtmfDigit(digit: Char) {
-        cancelDtmfStop(stopTone = true)
-        val live = CallService.call
-        if (live != null && live.details.state == Call.STATE_ACTIVE) {
-            activeDtmfCall = live
-            live.playDtmfTone(digit)
-        } else {
-            CallService.queued = (CallService.queued + digit).takeLast(24)
-            localTone(digit)
-        }
-    }
-
-    private fun finishDtmfDigit(pressedAt: Long) {
-        val target = activeDtmfCall ?: return
-        val delay = (120L - (SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0L)
-        val stop = Runnable {
-            target.stopDtmfTone()
-            if (activeDtmfCall == target) activeDtmfCall = null
-            dtmfStopTask = null
-        }
-        dtmfStopTask = stop
-        handler.postDelayed(stop, delay)
-    }
+    // Same press/release flow as phone-kt: cancel the previous stop before starting a new DTMF tone.
+    private val stopTone = Runnable { CallService.call?.stopDtmfTone() }
 
     /** Best effort audio control while the app has no call object yet. */
     private fun earlyRoute(target: String) {
@@ -307,8 +276,8 @@ class CallActivity : Activity() {
     override fun onPause() {
         CallService.listener = null
         handler.removeCallbacks(tick)
-        cancelDtmfStop(stopTone = true)
-        CallService.call?.stopDtmfTone()
+        handler.removeCallbacks(stopTone)
+        stopTone.run()
         super.onPause()
     }
 
@@ -321,6 +290,36 @@ class CallActivity : Activity() {
 
     private fun shape(color: Int, radius: Int) = GradientDrawable().apply {
         setColor(color); setCornerRadius(dp(radius).toFloat())
+    }
+
+    /** Three-column touch keypad copied from phone-kt's working keypad structure. */
+    private fun keypad(rowHeight: Int, bind: (View, String) -> Unit): LinearLayout {
+        val digits = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#")
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            digits.chunked(3).forEach { line ->
+                val lineView = LinearLayout(this@CallActivity).apply {
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                }
+                line.forEach { digit ->
+                    val key = LinearLayout(this@CallActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                        isClickable = true
+                        isSoundEffectsEnabled = false
+                        contentDescription = digit
+                        background = shape(Color.WHITE, 22)
+                    }
+                    key.addView(text(digit, 32f, ink, true).apply { includeFontPadding = false })
+                    bind(key, digit)
+                    lineView.addView(key, LinearLayout.LayoutParams(0, rowHeight, 1f).apply {
+                        setMargins(dp(4), 0, dp(4), 0)
+                    })
+                }
+                addView(lineView, LinearLayout.LayoutParams(-1, rowHeight))
+            }
+        }
     }
 
     private fun press(v: View) = v.setOnTouchListener { view, e ->
@@ -425,19 +424,29 @@ class CallActivity : Activity() {
 
         val canKeypad = state != RINGING && state != CHOOSE_SIM
         val screen = text(CallService.typed, 24f, ink, true).apply { textDirection = View.TEXT_DIRECTION_LTR; maxLines = 1 }
-        fun key(k: Char) = tile(k.toString(), 0, false, fontSize = 28f) {}.apply {
-            var downAt = 0L
-            setOnTouchListener { view, e ->
-                when (e.actionMasked) {
+        var downAt = 0L
+        val numberPad = keypad(dp(60)) { key, digit ->
+            key.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        handler.removeCallbacks(stopTone)
+                        stopTone.run()
+                        val current = CallService.call
+                        if (current != null) current.playDtmfTone(digit[0])
+                        else {
+                            CallService.queued = (CallService.queued + digit[0]).takeLast(24)
+                            localTone(digit[0])
+                        }
                         downAt = SystemClock.uptimeMillis()
-                        startDtmfDigit(k)
-                        CallService.typed = (CallService.typed + k).takeLast(24)
+                        CallService.typed = (CallService.typed + digit).takeLast(24)
                         screen.text = CallService.typed
                         view.alpha = 0.5f
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        finishDtmfDigit(downAt)
+                        if (CallService.call != null) {
+                            handler.postDelayed(stopTone,
+                                (120L - (SystemClock.uptimeMillis() - downAt)).coerceAtLeast(0L))
+                        }
                         view.alpha = 1f
                     }
                 }
@@ -461,10 +470,7 @@ class CallActivity : Activity() {
             else -> {
                 if (keys && canKeypad) {
                     add(screen, top = 8)
-                    for (line in listOf("123", "456", "789", "*0#")) {
-                        row(60, *line.map { key(it) }.toTypedArray())
-                        (root.getChildAt(root.childCount - 1) as View).layoutDirection = View.LAYOUT_DIRECTION_LTR
-                    }
+                    add(numberPad, top = 8)
                 }
                 row(96,
                     tile("بلوتوث", R.drawable.r_bt, route == "bluetooth") { if (CallService.call != null) CallService.service?.toggleAudio("bluetooth") else earlyRoute("bluetooth") },
