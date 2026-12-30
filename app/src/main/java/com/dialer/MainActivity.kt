@@ -25,7 +25,8 @@ private const val CONTACTS = "android.permission.READ_CONTACTS"
 
 private class Contact(val name: String, val digits: String)
 
-private class Recent(val id: Long, val name: String, val number: String, val type: Int, val date: Long)
+private class Recent(val id: Long, val name: String, val number: String, val type: Int, val date: Long,
+    val ids: List<Long> = listOf(id))
 
 class MainActivity : Activity() {
     private var number = ""
@@ -193,7 +194,7 @@ class MainActivity : Activity() {
         val cols = arrayOf(Calls.NUMBER, Calls.CACHED_NAME, Calls.TYPE, Calls.DATE, "_id")
         val c = contentResolver.query(Calls.CONTENT_URI, cols, null, null, Calls.DATE + " DESC")
         if (c != null) {
-            while (out.size < 50 && c.moveToNext()) {
+            while (out.size < 2000 && c.moveToNext()) {
                 val n = c.getString(0) ?: ""
                 val name = c.getString(1)
                 val shown = if (name.isNullOrBlank()) (if (n.isBlank()) "رقم خاص" else n) else name
@@ -203,6 +204,13 @@ class MainActivity : Activity() {
         }
         recents = out
     }
+
+    /** One row per name (or unsaved number), newest first, holding every call id behind it. */
+    private fun grouped(calls: List<Recent>) =
+        calls.groupBy { if (it.number.isBlank()) "" else it.name }.values.map { g ->
+            val last = g.first()
+            Recent(last.id, last.name, last.number, last.type, last.date, g.map { it.id })
+        }.take(50)
 
     private fun call(n: String) {
         if (n.isBlank()) return
@@ -420,7 +428,7 @@ class MainActivity : Activity() {
         if (picked.isEmpty() || deleting) return
         val write = "android.permission.WRITE_CALL_LOG"
         if (!granted(write)) { requestPermissions(arrayOf(write), 6); return }
-        val what = if (!everything) "${picked.size} من المكالمات المحددة"
+        val what = if (!everything) "${pickedCalls().size} من المكالمات المحددة"
             else if (missedOnly) "كل المكالمات الفائتة" else "سجل المكالمات بالكامل"
         val dialog = android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -445,8 +453,13 @@ class MainActivity : Activity() {
         appear(card, 0)
     }
 
+    /** Every call behind the selected rows. */
+    private fun pickedCalls() =
+        grouped(if (missedOnly) recents.filter { it.type == Calls.MISSED_TYPE } else recents)
+            .filter { it.id in picked }.flatMap { it.ids }
+
     private fun delete() {
-        val where = if (!everything) "_id IN (${picked.joinToString(",")})"
+        val where = if (!everything) "_id IN (${pickedCalls().joinToString(",")})"
             else if (missedOnly) "${Calls.TYPE} = ${Calls.MISSED_TYPE}" else null
         Thread {
             val error = try { contentResolver.delete(Calls.CONTENT_URI, where, null); null } catch (e: Exception) { e.message }
@@ -463,7 +476,7 @@ class MainActivity : Activity() {
 
     private fun logView(): View {
         val page = column().apply { setPadding(dp(16), dp(24), dp(16), dp(12)) }
-        val items = if (missedOnly) recents.filter { it.type == Calls.MISSED_TYPE } else recents
+        val items = grouped(if (missedOnly) recents.filter { it.type == Calls.MISSED_TYPE } else recents)
         picked.retainAll(items.map { it.id })
         val title = label("", 28, ink, true)
         page.addView(title)
@@ -545,7 +558,9 @@ class MainActivity : Activity() {
         val avatar = label("", 18, ink, true).apply { gravity = Gravity.CENTER }
         row.addView(avatar, lp(dp(44), dp(44)))
         val texts = column().apply { setPadding(dp(12), 0, dp(12), 0) }
-        texts.addView(label(r.name, 16, if (missed) red else ink, true))
+        // Isolate unsaved numbers so they stay left-to-right beside the count.
+        val title = if (r.name == r.number) "\u2066${r.name}\u2069" else r.name
+        texts.addView(label(if (r.ids.size > 1) "$title (${r.ids.size})" else title, 16, if (missed) red else ink, true))
         texts.addView(label(type + "، " + DateUtils.getRelativeTimeSpanString(r.date), 13, muted))
         row.addView(texts, lp(0, WRAP, 1f))
         val dial = icon(R.drawable.call_green, Color.parseColor("#E2F2EA"), 22, "اتصال بـ " + r.name) {

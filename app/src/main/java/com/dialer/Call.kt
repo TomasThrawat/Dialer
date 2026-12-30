@@ -18,6 +18,15 @@ import android.widget.*
 private const val RINGING = Call.STATE_RINGING
 private const val CHOOSE_SIM = 8
 
+/** The saved contact name for a number, or null. */
+private fun Context.contactName(number: String): String? {
+    if (number.isEmpty() || checkSelfPermission("android.permission.READ_CONTACTS") != 0) return null
+    val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+    return contentResolver.query(uri, arrayOf("display_name"), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+}
+
 class CallService : InCallService() {
 
     companion object {
@@ -151,7 +160,7 @@ class CallService : InCallService() {
         val builder = Notification.Builder(this, "calls")
             .setSmallIcon(R.drawable.call_white)
             .setContentTitle(if (current.details.state == Call.STATE_RINGING) "مكالمة واردة" else "مكالمة جارية")
-            .setContentText(number)
+            .setContentText(contactName(number) ?: number.ifEmpty { "رقم خاص" })
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setContentIntent(open)
@@ -359,14 +368,6 @@ class CallActivity : Activity() {
         press(this)
     }
 
-    private fun contact(number: String): String? {
-        if (number.isEmpty() || checkSelfPermission("android.permission.READ_CONTACTS") != 0) return null
-        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
-        return contentResolver.query(uri, arrayOf("display_name"), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
-    }
-
     private fun render() {
         val call = CallService.call
         val dialing = intent.getStringExtra("number")
@@ -403,7 +404,7 @@ class CallActivity : Activity() {
         fun space(w: Float) = root.addView(View(this), LinearLayout.LayoutParams(1, 0, w))
 
         space(1f)
-        val name = contact(number)
+        val name = contactName(number)
         add(text(name ?: number.ifEmpty { "رقم خاص" }, 30f, bold = true))
         if (name != null) add(text(number, 18f, Color.parseColor("#4A5A68")).apply { textDirection = View.TEXT_DIRECTION_LTR }, top = 12)
         val status = text(when (state) {
