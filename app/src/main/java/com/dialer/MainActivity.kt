@@ -188,15 +188,29 @@ class MainActivity : Activity() {
             .setInterpolator(android.animation.TimeInterpolator { t -> 1f - (1f - t) * (1f - t) }).start()
     }
 
+    /** The name saved now for a number; the call log's cached name can be empty or old. */
+    private fun savedName(number: String): String? {
+        if (number.isBlank() || !granted(CONTACTS)) return null
+        val uri = Uri.withAppendedPath(android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+        return try {
+            contentResolver.query(uri, arrayOf("display_name"), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun load() {
         if (!granted(LOG)) return
         val out = mutableListOf<Recent>()
         val cols = arrayOf(Calls.NUMBER, Calls.CACHED_NAME, Calls.TYPE, Calls.DATE, "_id")
         val c = contentResolver.query(Calls.CONTENT_URI, cols, null, null, Calls.DATE + " DESC")
         if (c != null) {
+            val names = HashMap<String, String?>()
             while (out.size < 2000 && c.moveToNext()) {
                 val n = c.getString(0) ?: ""
-                val name = c.getString(1)
+                val name = names.getOrPut(n) { savedName(n) } ?: c.getString(1)
                 val shown = if (name.isNullOrBlank()) (if (n.isBlank()) "رقم خاص" else n) else name
                 out.add(Recent(c.getLong(4), shown, n, c.getInt(2), c.getLong(3)))
             }
