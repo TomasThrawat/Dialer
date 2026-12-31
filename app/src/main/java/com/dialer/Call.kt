@@ -19,7 +19,7 @@ private const val RINGING = Call.STATE_RINGING
 private const val CHOOSE_SIM = 8
 
 /** The saved contact name for a number, or null. */
-private fun Context.contactName(number: String): String? {
+internal fun Context.contactName(number: String): String? {
     if (number.isEmpty() || checkSelfPermission("android.permission.READ_CONTACTS") != 0) return null
     val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
     return contentResolver.query(uri, arrayOf("display_name"), null, null, null)?.use {

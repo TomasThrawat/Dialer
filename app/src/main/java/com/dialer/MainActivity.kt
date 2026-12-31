@@ -39,6 +39,8 @@ class MainActivity : Activity() {
     private var pending = ""
     private var recents = listOf<Recent>()
     private var contacts = listOf<Contact>()
+    /** Current contact name per call log number; CACHED_NAME goes stale after a contact is edited. */
+    private var names = mapOf<String, String?>()
     private var drawn: String? = null
     private val bg = Color.parseColor("#F2F5F8")
     private val ink = Color.parseColor("#12202B")
@@ -137,7 +139,8 @@ class MainActivity : Activity() {
     }
 
     private fun loadContacts() {
-        if (!granted(CONTACTS)) { contacts = listOf(); return }
+        if (!granted(CONTACTS)) { contacts = listOf(); names = mapOf(); return }
+        val numbers = recents.map { it.number }.distinct()
         Thread {
             val out = mutableListOf<Contact>()
             val phone = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
@@ -151,7 +154,23 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 android.util.Log.w("Dialer", "contacts", e)
             }
-            runOnUiThread { contacts = out; refreshName?.invoke() }
+            val found = HashMap<String, String?>()
+            for (n in numbers) {
+                if (n.isBlank()) continue
+                try {
+                    found[n] = contactName(n)
+                } catch (e: Exception) {
+                    android.util.Log.w("Dialer", "lookup", e)
+                }
+            }
+            runOnUiThread {
+                contacts = out
+                if (found != names) {
+                    names = found
+                    load()
+                    render()
+                } else refreshName?.invoke()
+            }
         }.start()
     }
 
@@ -196,7 +215,7 @@ class MainActivity : Activity() {
         if (c != null) {
             while (out.size < 2000 && c.moveToNext()) {
                 val n = c.getString(0) ?: ""
-                val name = c.getString(1)
+                val name = if (names.containsKey(n)) names[n] else c.getString(1)
                 val shown = if (name.isNullOrBlank()) (if (n.isBlank()) "رقم خاص" else n) else name
                 out.add(Recent(c.getLong(4), shown, n, c.getInt(2), c.getLong(3)))
             }
